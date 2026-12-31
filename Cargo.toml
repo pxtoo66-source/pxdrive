@@ -1,0 +1,44 @@
+[package]
+name = "pxdrive"
+version = "0.1.0"
+edition = "2021"
+description = "PxDrive: your Telegram as a Windows drive (Rust rebuild)"
+
+[dependencies]
+eframe = "0.38.1"
+grammers-client = "0.12"
+grammers-session = "0.12"
+grammers-mtsender = "0.12"
+grammers-tl-types = "0.12"
+tokio = { version = "1", features = ["full"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+scrypt = "0.11"
+aes = "0.8"
+ctr = "0.9"
+rand = "0.8"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+futures = "0.3"
+chrono = "0.4"
+sha2 = "0.10"
+hmac = "0.12"
+percent-encoding = "2"
+tokio-util = { version = "0.7", features = ["io"] }
+rfd = "0.15"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
