@@ -16,6 +16,13 @@ pub fn show(ctx: &egui::Context) {
 
 pub fn quit(ctx: &egui::Context) {
     QUIT.store(true, Ordering::SeqCst);
+    // Let deletes that are still on their way reach Telegram (10 seconds at most).
+    for _ in 0..100 {
+        if !crate::core::delq::BUSY.load(Ordering::SeqCst) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     ctx.request_repaint();
 }

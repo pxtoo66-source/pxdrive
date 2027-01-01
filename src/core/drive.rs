@@ -207,6 +207,7 @@ pub struct Drive {
     pub enc: Mutex<Option<EncState>>,
     pub limiter: Limiter,
     thumbs: tokio::sync::Mutex<BTreeMap<i32, Option<String>>>,
+    dq: Mutex<crate::core::delq::DeleteQueue>,
 }
 
 /// The Telegram error name inside an error, or "".
@@ -331,6 +332,7 @@ impl Drive {
             enc: Mutex::new(None),
             limiter: Limiter::default(),
             thumbs: tokio::sync::Mutex::new(BTreeMap::new()),
+            dq: Mutex::new(Default::default()),
         })
     }
 
@@ -510,8 +512,50 @@ impl Drive {
             bail!("The top folder cannot be deleted.");
         }
         let ids: Vec<i32> = self.items().values().filter(|e| model::is_inside(&folder, e.folder.as_deref().or(e.path.as_deref()).unwrap_or("/"))).map(|e| e.id).collect();
+        self.dq.lock().unwrap().forget_folder(&folder);
         self.delete_messages(&ids).await?;
         self.ensure_folder(&model::parent_of(&folder)).await
+    }
+
+    /// Like `delete_files`, but the files vanish from the list at once and Telegram hears about
+    /// it in batches of 100 a moment later. One round trip per file made big folders crawl.
+    pub fn delete_files_later(self: &Arc<Self>, ids: &[i32]) {
+        let mut folders = BTreeSet::new();
+        let mut msg_ids = vec![];
+        for id in ids {
+            if let Some(f) = self.file(*id) {
+                folders.insert(f.folder.clone());
+                msg_ids.extend(f.part_ids);
+            }
+        }
+        {
+            let mut items = self.items.lock().unwrap();
+            for id in &msg_ids {
+                items.remove(id);
+            }
+        }
+        let start = self.dq.lock().unwrap().push(msg_ids, folders);
+        if start {
+            let me = self.clone();
+            tokio::spawn(async move { me.send_deletes().await });
+        }
+    }
+
+    async fn send_deletes(self: Arc<Self>) {
+        loop {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let Some(batch) = self.dq.lock().unwrap().take() else { return };
+            for chunk in batch.ids.chunks(100) {
+                let req = tl::functions::channels::DeleteMessages { channel: self.channel.clone(), id: chunk.to_vec() };
+                match self.call(&req).await {
+                    Ok(_) => self.dq.lock().unwrap().worked(),
+                    Err(_) => self.dq.lock().unwrap().failed(chunk.to_vec()),
+                }
+            }
+            for f in batch.folders {
+                let _ = self.ensure_folder(&f).await; // a folder does not vanish with its last file
+            }
+        }
     }
 
     pub async fn delete_files(&self, ids: &[i32]) -> Result<()> {

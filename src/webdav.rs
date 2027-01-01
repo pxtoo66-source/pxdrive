@@ -241,10 +241,10 @@ impl Dav {
         match self.lookup(path) {
             Node::Missing => plain(404),
             Node::Root => plain(403),
-            Node::File(f) => match self.drive.delete_files(&[f.id]).await {
-                Ok(()) => plain(204),
-                Err(_) => plain(502),
-            },
+            Node::File(f) => {
+                self.drive.delete_files_later(&[f.id]);
+                plain(204)
+            }
             Node::Folder(p) => match self.drive.delete_folder(&p).await {
                 Ok(()) => plain(204),
                 Err(_) => plain(502),
