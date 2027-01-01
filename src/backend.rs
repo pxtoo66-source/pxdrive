@@ -340,13 +340,13 @@ impl Backend {
             if me.mounted.lock().unwrap().is_some() {
                 return Ok(());
             }
-            let (letter, mode, game, gb, cpath) = {
+            let (letter, mode, game, gb, stream, cpath) = {
                 let c = me.cfg.lock().unwrap();
-                (c.letter.chars().next().unwrap_or('T'), c.mode.clone(), c.game_mode, c.cache_gb, c.cache_path.clone())
+                (c.letter.chars().next().unwrap_or('T'), c.mode.clone(), c.game_mode, c.cache_gb, c.stream_mode, c.cache_path.clone())
             };
             let dav = Dav::new(d, me.transfers.clone(), me.ui.clone());
             let (port, handle) = webdav::serve(dav).await?;
-            match tokio::task::block_in_place(|| mount::mount(letter, port, &mode, game, gb, &cpath)) {
+            match tokio::task::block_in_place(|| mount::mount(letter, port, &mode, game, gb, stream, &cpath)) {
                 Ok(m) => {
                     *me.mounted.lock().unwrap() = Some((letter, m, handle));
                     {

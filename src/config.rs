@@ -32,6 +32,9 @@ pub struct Config {
     /// Size of the local cache in GB (game mode).
     #[serde(default = "fifty")]
     pub cache_gb: u32,
+    /// Streaming: read straight from Telegram, keep almost nothing on disk (slower, needs a good connection).
+    #[serde(default)]
+    pub stream_mode: bool,
     /// Folder for the local cache. Empty = inside %LOCALAPPDATA%.
     #[serde(default)]
     pub cache_path: String,

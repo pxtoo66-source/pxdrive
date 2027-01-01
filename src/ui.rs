@@ -575,6 +575,9 @@ impl App {
             let mut c = self.b.cfg.lock().unwrap();
             let mut changed = ui.checkbox(&mut c.game_mode, "Game mode: the drive looks like a normal hard disk, with a big local cache").changed();
             if c.game_mode {
+                changed |= ui.checkbox(&mut c.stream_mode, "Streaming: play straight from Telegram and keep almost nothing on this PC (slower, needs good internet)").changed();
+            }
+            if c.game_mode && !c.stream_mode {
                 ui.horizontal(|ui| {
                     ui.label("Cache size");
                     changed |= ui.add(egui::DragValue::new(&mut c.cache_gb).range(5..=2000).suffix(" GB")).changed();
@@ -597,6 +600,9 @@ impl App {
             }
             if changed {
                 c.save();
+            }
+            if c.game_mode && c.stream_mode {
+                dim(ui, "Nothing is saved for next time, so every read goes to Telegram again. Expect slow loading and stutter. Small games work best.");
             }
             dim(ui, "A game runs from the cache on your PC, and new files go up to Telegram in the background. Unmount and mount again after changing this. Steam and anti-cheat games may still refuse it.");
         });

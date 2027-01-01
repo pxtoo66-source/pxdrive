@@ -80,9 +80,15 @@ pub enum Mounted {
 /// The cache part of the rclone command line.
 /// Game mode: the drive looks like a normal hard disk (launchers and installers refuse network
 /// drives), the cache is as big as the user chose, and files stay cached for a year.
+/// Streaming (game mode plus stream): see the first branch.
 /// `--file-perms 0777` matters: rclone's default has no execute bit, and Windows then answers
 /// "Access is denied" when a program is started from the drive.
-pub fn cache_flags(game_mode: bool, cache_gb: u32) -> Vec<String> {
+pub fn cache_flags(game_mode: bool, cache_gb: u32, stream: bool) -> Vec<String> {
+    if game_mode && stream {
+        // Streaming: read-only files are read straight from Telegram and not stored. Only files
+        // the game writes (saves) touch the disk. The read-ahead lives in memory, not on disk.
+        return ["--vfs-cache-mode", "minimal", "--vfs-cache-max-size", "2G", "--vfs-cache-max-age", "1h", "--buffer-size", "128M", "--file-perms", "0777"].map(String::from).to_vec();
+    }
     let mut f: Vec<String> = ["--vfs-cache-mode", "full"].map(String::from).to_vec();
     if game_mode {
         let gb = cache_gb.clamp(5, 2000);
@@ -104,7 +110,7 @@ mod tests {
 
     #[test]
     fn game_mode_is_a_fixed_disk_with_a_big_long_cache() {
-        let f = cache_flags(true, 80);
+        let f = cache_flags(true, 80, false);
         assert!(!f.iter().any(|x| x == "--network-mode"), "games refuse network drives");
         assert_eq!(after(&f, "--vfs-cache-max-size").as_deref(), Some("80G"));
         assert_eq!(after(&f, "--vfs-cache-max-age").as_deref(), Some("8760h"));
@@ -113,14 +119,24 @@ mod tests {
     }
 
     #[test]
+    fn streaming_keeps_almost_nothing_on_disk_but_still_starts_programs() {
+        let f = cache_flags(true, 80, true);
+        assert_eq!(after(&f, "--vfs-cache-mode").as_deref(), Some("minimal"), "minimal = read-only files are streamed, not stored");
+        assert!(!f.iter().any(|x| x == "--network-mode"));
+        assert_eq!(after(&f, "--file-perms").as_deref(), Some("0777"));
+        assert_eq!(after(&f, "--vfs-cache-max-size").as_deref(), Some("2G"), "the 80 GB game cache must not apply");
+        assert_eq!(after(&f, "--vfs-cache-max-age").as_deref(), Some("1h"));
+    }
+
+    #[test]
     fn normal_mode_keeps_the_old_small_cache() {
-        let f = cache_flags(false, 80);
+        let f = cache_flags(false, 80, false);
         assert!(f.iter().any(|x| x == "--network-mode"));
         assert_eq!(after(&f, "--vfs-cache-max-size").as_deref(), Some("4G"));
     }
 }
 
-pub fn mount(letter: char, port: u16, mode: &str, game_mode: bool, cache_gb: u32, cache_path: &str) -> Result<Mounted> {
+pub fn mount(letter: char, port: u16, mode: &str, game_mode: bool, cache_gb: u32, stream: bool, cache_path: &str) -> Result<Mounted> {
     let l = letter.to_ascii_uppercase();
     if letter_in_use(l) {
         bail!("Drive {l}: is already used. Pick another letter.");
@@ -138,7 +154,7 @@ pub fn mount(letter: char, port: u16, mode: &str, game_mode: bool, cache_gb: u32
             .arg("mount")
             .arg(format!(":webdav,url='http://127.0.0.1:{port}',vendor=other:"))
             .arg(format!("{l}:"))
-            .args(cache_flags(game_mode, cache_gb))
+            .args(cache_flags(game_mode, cache_gb, stream))
             .args(["--vfs-write-back", "2s", "--dir-cache-time", "20s", "--timeout", "2h", "--contimeout", "1m"])
             .args(["--volname", "PxDrive", "--log-level", "NOTICE", "--cache-dir"])
             .arg(cache)
