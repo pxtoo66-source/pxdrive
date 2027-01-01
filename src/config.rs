@@ -23,6 +23,13 @@ pub struct Config {
     pub auto_mount: bool,
     /// "rclone" (fast, needs WinFsp) or "windows" (built-in client, 50 MB per file).
     pub mode: String,
+    /// The window's X button hides it to the tray instead of quitting.
+    #[serde(default = "yes")]
+    pub close_to_tray: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 pub fn dir() -> PathBuf {
@@ -42,6 +49,9 @@ pub fn cache_dir() -> PathBuf {
 impl Config {
     pub fn load() -> Config {
         let mut c: Config = std::fs::read_to_string(dir().join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        if !dir().join("config.json").exists() {
+            c.close_to_tray = true;
+        }
         if c.letter.is_empty() {
             c.letter = "T".into();
         }

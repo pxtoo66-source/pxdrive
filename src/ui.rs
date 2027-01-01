@@ -47,6 +47,9 @@ pub struct App {
     down_kb: String,
     up_kb: String,
     loaded_settings: bool,
+    startup_on: bool,
+    hide_frames: u8,
+    _tray: Option<tray_icon::TrayIcon>,
 }
 
 pub fn style(ctx: &egui::Context) {
@@ -75,12 +78,12 @@ pub fn style(ctx: &egui::Context) {
 }
 
 impl App {
-    pub fn new(b: Arc<Backend>, ui: Shared) -> Self {
+    pub fn new(b: Arc<Backend>, ui: Shared, tray: Option<tray_icon::TrayIcon>) -> Self {
         let (api_id, folder) = {
             let c = b.cfg.lock().unwrap();
             (c.api_id.clone(), "/".to_string())
         };
-        Self { b, ui, page: 0, api_id, api_hash: String::new(), phone: String::new(), answer: String::new(), folder, new_folder: String::new(), confirm_delete: None, down_kb: String::new(), up_kb: String::new(), loaded_settings: false }
+        Self { b, ui, page: 0, api_id, api_hash: String::new(), phone: String::new(), answer: String::new(), folder, new_folder: String::new(), confirm_delete: None, down_kb: String::new(), up_kb: String::new(), loaded_settings: false, startup_on: crate::startup::is_on(), hide_frames: if std::env::args().any(|a| a == "--hidden") && tray.is_some() { 6 } else { 0 }, _tray: tray }
     }
 }
 
@@ -132,6 +135,17 @@ impl eframe::App for App {
         if !dropped.is_empty() && self.b.drive().is_some() {
             self.b.upload(dropped, self.folder.clone());
             self.page = 2;
+        }
+        // Started with --hidden (Windows startup): keep the window hidden in the tray.
+        if self.hide_frames > 0 {
+            self.hide_frames -= 1;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            ctx.request_repaint();
+        }
+        // The X button hides the window to the tray when that option is on.
+        if ctx.input(|i| i.viewport().close_requested()) && !crate::tray::QUIT.load(std::sync::atomic::Ordering::SeqCst) && self._tray.is_some() && self.b.cfg.lock().unwrap().close_to_tray {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
         let (signed_in, busy) = {
             let u = self.ui.lock().unwrap();
@@ -212,7 +226,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new(if signed_in { PAGES[self.page] } else { "Welcome" }).size(19.0).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if small_button(ui, "  X  ").on_hover_text("Close").clicked() {
+                if small_button(ui, "  X  ").on_hover_text("Close (keeps running in the tray)").clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 if small_button(ui, "  _  ").on_hover_text("Minimize").clicked() {
@@ -555,6 +569,26 @@ impl App {
             if changed {
                 c.save();
             }
+        });
+        card(ui, PANEL, |ui| {
+            title(ui, "Window");
+            let mut c = self.b.cfg.lock().unwrap();
+            let mut changed = ui.checkbox(&mut c.close_to_tray, "The X button keeps PxDrive running in the tray").changed();
+            if ui.checkbox(&mut self.startup_on, "Start PxDrive when Windows starts (hidden in the tray)").changed() {
+                if !crate::startup::set(self.startup_on) {
+                    self.startup_on = crate::startup::is_on();
+                }
+            }
+            if changed {
+                c.save();
+                changed = false;
+            }
+            let _ = changed;
+            drop(c);
+            if small_button(ui, "Quit PxDrive").clicked() {
+                crate::tray::quit(ui.ctx());
+            }
+            dim(ui, "Click the tray icon to open the window. Right click it for Open and Quit.");
         });
         card(ui, PANEL, |ui| {
             title(ui, "Speed limits (KB per second, 0 = no limit)");
