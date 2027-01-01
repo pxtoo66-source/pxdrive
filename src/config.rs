@@ -26,10 +26,23 @@ pub struct Config {
     /// The window's X button hides it to the tray instead of quitting.
     #[serde(default = "yes")]
     pub close_to_tray: bool,
+    /// Game mode: the drive looks like a normal hard disk and keeps a big local cache.
+    #[serde(default = "yes")]
+    pub game_mode: bool,
+    /// Size of the local cache in GB (game mode).
+    #[serde(default = "fifty")]
+    pub cache_gb: u32,
+    /// Folder for the local cache. Empty = inside %LOCALAPPDATA%.
+    #[serde(default)]
+    pub cache_path: String,
 }
 
 fn yes() -> bool {
     true
+}
+
+fn fifty() -> u32 {
+    50
 }
 
 pub fn dir() -> PathBuf {
@@ -51,6 +64,10 @@ impl Config {
         let mut c: Config = std::fs::read_to_string(dir().join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         if !dir().join("config.json").exists() {
             c.close_to_tray = true;
+            c.game_mode = true;
+        }
+        if c.cache_gb == 0 {
+            c.cache_gb = 50;
         }
         if c.letter.is_empty() {
             c.letter = "T".into();

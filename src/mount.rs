@@ -77,7 +77,50 @@ pub enum Mounted {
     Windows,
 }
 
-pub fn mount(letter: char, port: u16, mode: &str) -> Result<Mounted> {
+/// The cache part of the rclone command line.
+/// Game mode: the drive looks like a normal hard disk (launchers and installers refuse network
+/// drives), the cache is as big as the user chose, and files stay cached for a year.
+/// `--file-perms 0777` matters: rclone's default has no execute bit, and Windows then answers
+/// "Access is denied" when a program is started from the drive.
+pub fn cache_flags(game_mode: bool, cache_gb: u32) -> Vec<String> {
+    let mut f: Vec<String> = ["--vfs-cache-mode", "full"].map(String::from).to_vec();
+    if game_mode {
+        let gb = cache_gb.clamp(5, 2000);
+        f.extend(["--vfs-cache-max-size".into(), format!("{gb}G"), "--vfs-cache-max-age".into(), "8760h".into()]);
+        f.extend(["--vfs-read-ahead", "128M", "--buffer-size", "64M", "--vfs-cache-min-free-space", "2G", "--file-perms", "0777"].map(String::from));
+    } else {
+        f.extend(["--vfs-cache-max-size", "4G", "--vfs-cache-max-age", "12h", "--network-mode"].map(String::from));
+    }
+    f
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cache_flags;
+
+    fn after(f: &[String], k: &str) -> Option<String> {
+        f.iter().position(|x| x == k).and_then(|i| f.get(i + 1)).cloned()
+    }
+
+    #[test]
+    fn game_mode_is_a_fixed_disk_with_a_big_long_cache() {
+        let f = cache_flags(true, 80);
+        assert!(!f.iter().any(|x| x == "--network-mode"), "games refuse network drives");
+        assert_eq!(after(&f, "--vfs-cache-max-size").as_deref(), Some("80G"));
+        assert_eq!(after(&f, "--vfs-cache-max-age").as_deref(), Some("8760h"));
+        assert_eq!(after(&f, "--vfs-cache-mode").as_deref(), Some("full"));
+        assert_eq!(after(&f, "--file-perms").as_deref(), Some("0777"), "without the execute bit Windows says Access is denied when a game starts");
+    }
+
+    #[test]
+    fn normal_mode_keeps_the_old_small_cache() {
+        let f = cache_flags(false, 80);
+        assert!(f.iter().any(|x| x == "--network-mode"));
+        assert_eq!(after(&f, "--vfs-cache-max-size").as_deref(), Some("4G"));
+    }
+}
+
+pub fn mount(letter: char, port: u16, mode: &str, game_mode: bool, cache_gb: u32, cache_path: &str) -> Result<Mounted> {
     let l = letter.to_ascii_uppercase();
     if letter_in_use(l) {
         bail!("Drive {l}: is already used. Pick another letter.");
@@ -87,16 +130,17 @@ pub fn mount(letter: char, port: u16, mode: &str) -> Result<Mounted> {
         if !winfsp_installed() {
             bail!("WinFsp is not installed. Install it first, then mount again.");
         }
-        let cache = config::cache_dir().join("rclone");
+        let cache = if cache_path.trim().is_empty() { config::cache_dir().join("rclone") } else { std::path::PathBuf::from(cache_path.trim()).join("PxDrive cache") };
+        let _ = std::fs::create_dir_all(&cache);
         let log_path = config::dir().join("rclone.log");
         let log = std::fs::File::create(&log_path).ok();
         let mut child = Command::new(rc)
             .arg("mount")
             .arg(format!(":webdav,url='http://127.0.0.1:{port}',vendor=other:"))
             .arg(format!("{l}:"))
-            .args(["--vfs-cache-mode", "full", "--vfs-cache-max-size", "4G", "--vfs-cache-max-age", "12h"])
+            .args(cache_flags(game_mode, cache_gb))
             .args(["--vfs-write-back", "2s", "--dir-cache-time", "20s", "--timeout", "2h", "--contimeout", "1m"])
-            .args(["--volname", "PxDrive", "--network-mode", "--log-level", "NOTICE", "--cache-dir"])
+            .args(["--volname", "PxDrive", "--log-level", "NOTICE", "--cache-dir"])
             .arg(cache)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
