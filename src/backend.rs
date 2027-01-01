@@ -187,15 +187,34 @@ impl Backend {
             if login.is_empty() {
                 return Err(anyhow!("The saved login cannot be read. Sign in again."));
             }
-            let d = Arc::new(Drive::open(&login, api_id, cid, chash).await?);
-            d.limiter.down.store(down, std::sync::atomic::Ordering::SeqCst);
-            d.limiter.up.store(up, std::sync::atomic::Ordering::SeqCst);
-            d.refresh().await?;
+            // When Windows starts PxDrive the network may not be up yet: keep trying for a few minutes.
+            let hidden = std::env::args().any(|a| a == "--hidden");
+            let tries = if hidden { 12 } else { 1 };
+            let mut attempt = 0;
+            let d = loop {
+                attempt += 1;
+                let r: Result<Arc<Drive>> = async {
+                    let d = Arc::new(Drive::open(&login, api_id, cid, chash).await?);
+                    d.limiter.down.store(down, std::sync::atomic::Ordering::SeqCst);
+                    d.limiter.up.store(up, std::sync::atomic::Ordering::SeqCst);
+                    d.refresh().await?;
+                    Ok(d)
+                }
+                .await;
+                match r {
+                    Ok(d) => break d,
+                    Err(e) if attempt < tries => {
+                        me.ui.lock().unwrap().say(format!("Waiting for the network ({e}). Trying again in 15 s..."));
+                        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                    }
+                    Err(e) => return Err(e),
+                }
+            };
             *me.drive.write().unwrap() = Some(d);
             me.publish();
             me.ui.lock().unwrap().signed_in = true;
             me.ui.lock().unwrap().say("Connected.");
-            if auto {
+            if want_auto_mount(auto, hidden) {
                 me.mount();
             }
             Ok(())
@@ -384,4 +403,25 @@ fn collect(p: &std::path::Path, out: &mut Vec<PathBuf>) {
 #[allow(dead_code)]
 pub fn data_dir() -> PathBuf {
     config::dir()
+}
+
+/// Whether to mount right after connecting: the setting, or a start by Windows (`--hidden`).
+pub fn want_auto_mount(setting: bool, started_hidden: bool) -> bool {
+    setting || started_hidden
+}
+
+#[cfg(test)]
+mod tests {
+    use super::want_auto_mount;
+
+    #[test]
+    fn windows_startup_mounts_even_when_setting_is_off() {
+        assert!(want_auto_mount(false, true), "started hidden by Windows must mount");
+    }
+
+    #[test]
+    fn normal_start_follows_the_setting() {
+        assert!(!want_auto_mount(false, false));
+        assert!(want_auto_mount(true, false));
+    }
 }

@@ -565,7 +565,7 @@ impl App {
                 changed |= ui.radio_value(&mut m, "windows".to_string(), "Windows built-in (no helpers, 50 MB per file)").changed();
                 c.mode = m;
             });
-            changed |= ui.checkbox(&mut c.auto_mount, "Mount the drive when PxDrive starts").changed();
+            changed |= ui.checkbox(&mut c.auto_mount, "Mount the drive whenever PxDrive starts (always on when Windows starts it)").changed();
             if changed {
                 c.save();
             }
